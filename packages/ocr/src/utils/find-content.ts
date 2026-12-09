@@ -237,56 +237,6 @@ function estimateTileSize(
   return Math.min(measured, spacing - 2);
 }
 
-function trimEdgePeaks(
-  positions: number[],
-  spacing: number,
-  tileSize: number,
-  imageSize: number,
-): number[] {
-  const gapW = spacing - tileSize;
-  const originFromFirst = positions[0] - tileSize - gapW / 2;
-
-  if (originFromFirst < -(tileSize * 0.2) && positions.length > 4)
-    return positions.slice(1);
-
-  const lastTileRight = positions[positions.length - 1] + gapW / 2 + tileSize;
-  if (lastTileRight > imageSize + tileSize * 0.2 && positions.length > 4)
-    return positions.slice(0, -1);
-
-  return positions;
-}
-
-function extendGaps(
-  gaps: number[],
-  spacing: number,
-  peaks: number[],
-  targetCount: number,
-  maxExtent: number,
-): number[] {
-  if (gaps.length === 0 || gaps.length >= targetCount) return gaps;
-
-  const result = [...gaps];
-  const tol = spacing * 0.25;
-
-  while (result.length < targetCount) {
-    const expected = result[0] - spacing;
-    if (expected < 0) break;
-    const nearest = findNearestPeak(peaks, expected, tol);
-    if (nearest === null) break;
-    result.unshift(nearest);
-  }
-
-  while (result.length < targetCount) {
-    const expected = result[result.length - 1] + spacing;
-    if (expected >= maxExtent) break;
-    const nearest = findNearestPeak(peaks, expected, tol);
-    if (nearest === null) break;
-    result.push(nearest);
-  }
-
-  return result;
-}
-
 function findTileRows(
   gray: Uint8Array,
   width: number,
@@ -523,13 +473,9 @@ function detectGridInRange(
     return [];
   }
 
-  let colGaps = colResult.positions;
+  const colGaps = colResult.positions;
   const colSpc = colResult.spacing;
-
-  let tileWidth = estimateTileSize(vProfile, colGaps, colSpc);
-  colGaps = trimEdgePeaks(colGaps, colSpc, tileWidth, width);
-  colGaps = extendGaps(colGaps, colSpc, vPeaks, colResult.positions.length, width);
-  tileWidth = estimateTileSize(vProfile, colGaps, colSpc);
+  const tileWidth = estimateTileSize(vProfile, colGaps, colSpc);
 
   const rows =
     findTileRows(gray, width, height, colGaps, colSpc, tileWidth, debug, vYStart, vYEnd) ??
