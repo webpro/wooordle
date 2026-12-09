@@ -14,6 +14,13 @@ test('detects the empty board below the Shortcut progress overlay', async () => 
   assert.ok(tiles.every(tile => tile.top >= 375 && tile.top + tile.height <= 1470));
 });
 
+test('detects all columns of a board whose leading columns are grey', async () => {
+  const image = await readFile(new URL('../test/fixtures/grey-columns-board.png', import.meta.url));
+  const tiles = await detectGrid('grey-columns-board.png', sharp(image).removeAlpha());
+  assert.deepEqual([...new Set(tiles.map(tile => tile.left))], [135, 287, 439, 591, 743, 895]);
+  assert.equal(new Set(tiles.map(tile => tile.top)).size, 4);
+});
+
 for (const columns of [5, 6]) {
   for (const background of [20, 245]) {
     test(`detects an outlined ${columns}-column board on background ${background}`, async () => {

@@ -298,7 +298,7 @@ function findTileRows(
   gridYStart: number,
   gridYEnd: number,
   sampleBorders = false,
-): { top: number; height: number }[] | null {
+): { bands: { top: number; height: number }[]; bgLevel: number } | null {
   const gapW = colSpacing - tileWidth;
   const numCols = colGaps.length + 1;
   const originX = Math.round(colGaps[0] - tileWidth - gapW / 2);
@@ -419,7 +419,57 @@ function findTileRows(
     for (const b of bestResult) console.log(`    row: y=${b.top}..${b.bottom} (h=${b.bottom - b.top})`);
   }
 
-  return bestResult.map(b => ({ top: b.top, height: b.bottom - b.top }));
+  return { bands: bestResult.map(b => ({ top: b.top, height: b.bottom - b.top })), bgLevel };
+}
+
+function findTileColumns(
+  gray: Uint8Array,
+  width: number,
+  rowBands: { top: number; height: number }[],
+  bgLevel: number,
+  colSpacing: number,
+  debug: boolean,
+): { left: number; width: number }[] {
+  // The top strip holds a tile's fill or outline but not its letter, which may match the background.
+  const filledRows = new Uint32Array(width);
+  for (const band of rowBands) {
+    const yEnd = band.top + Math.round(band.height * 0.15);
+    for (let x = 0; x < width; x++) {
+      for (let y = band.top; y < yEnd; y++) {
+        if (Math.abs(gray[y * width + x] - bgLevel) >= 15) {
+          filledRows[x]++;
+          break;
+        }
+      }
+    }
+  }
+
+  const runs: { left: number; width: number }[] = [];
+  let runStart = -1;
+  for (let x = 0; x <= width; x++) {
+    const isFilled = x < width && filledRows[x] >= rowBands.length / 2;
+    if (isFilled && runStart < 0) runStart = x;
+    else if (!isFilled && runStart >= 0) {
+      runs.push({ left: runStart, width: x - runStart });
+      runStart = -1;
+    }
+  }
+  if (runs.length === 0) return [];
+
+  const tileWidth = runs.map(r => r.width).sort((a, b) => a - b)[Math.floor(runs.length / 2)];
+  let columns: typeof runs = [];
+  let chain: typeof runs = [];
+  for (const run of runs) {
+    if (Math.abs(run.width - tileWidth) > tileWidth * 0.1) continue;
+    const prev = chain[chain.length - 1];
+    if (prev && Math.abs(run.left - prev.left - colSpacing) > colSpacing * 0.2) chain = [];
+    chain.push(run);
+    if (chain.length > columns.length) columns = chain;
+  }
+
+  if (debug) console.log(`tile columns: ${columns.map(c => `x=${c.left}..${c.left + c.width}`).join(', ')}`);
+
+  return columns;
 }
 
 export function detectGridFromProjections(
@@ -481,50 +531,23 @@ function detectGridInRange(
   colGaps = extendGaps(colGaps, colSpc, vPeaks, colResult.positions.length, width);
   tileWidth = estimateTileSize(vProfile, colGaps, colSpc);
 
-  let numCols = colGaps.length + 1;
-  let rowBands = findTileRows(gray, width, height, colGaps, colSpc, tileWidth, debug, vYStart, vYEnd);
-  const outlined = !rowBands;
-  if (outlined)
-    rowBands = findTileRows(gray, width, height, colGaps, colSpc, tileWidth, debug, vYStart, vYEnd, true);
-  if (!rowBands || rowBands.length === 0) {
+  const rows =
+    findTileRows(gray, width, height, colGaps, colSpc, tileWidth, debug, vYStart, vYEnd) ??
+    findTileRows(gray, width, height, colGaps, colSpc, tileWidth, debug, vYStart, vYEnd, true);
+  if (!rows || rows.bands.length === 0) {
     if (debug) console.log('no tile rows found');
     return [];
   }
 
-  const tileHeight = Math.min(tileWidth, ...rowBands.map(b => b.height));
-  const gapW = colSpc - tileWidth;
-  let originX = Math.round(colGaps[0] - tileWidth - gapW / 2);
+  const columns = findTileColumns(gray, width, rows.bands, rows.bgLevel, colSpc, debug);
+  const tileHeight = Math.min(...columns.map(c => c.width), ...rows.bands.map(b => b.height));
 
-  const lastBand = rowBands[rowBands.length - 1];
-  const sampleY = rowBands[0].top + (outlined ? 2 : Math.round(rowBands[0].height * 0.15));
-  const bgRefY = Math.min(height - 1, lastBand.top + lastBand.height + Math.round(colSpc * 0.3));
-  function hasColumn(col: number) {
-    const cx = originX + col * colSpc + Math.floor(tileWidth / 2);
-    if (cx < 0 || cx >= width) return false;
-    const tileVal = gray[sampleY * width + cx];
-    const bgVal = gray[bgRefY * width + cx];
-    return Math.abs(tileVal - bgVal) >= 15;
-  }
-  while (outlined && numCols > 4 && !hasColumn(0)) {
-    originX += colSpc;
-    numCols--;
-  }
-  while (numCols > 4 && !hasColumn(numCols - 1)) numCols--;
-
-  if (debug) {
-    console.log(`grid: ${numCols}×${rowBands.length}`);
-    console.log(`tile: ${tileWidth}×${tileHeight}`);
-  }
+  if (debug) console.log(`grid: ${columns.length}×${rows.bands.length}`);
 
   const tiles: Box[] = [];
-  for (const band of rowBands) {
+  for (const band of rows.bands) {
     const top = band.top + Math.round((band.height - tileHeight) / 2);
-    for (let col = 0; col < numCols; col++) {
-      const left = originX + col * colSpc;
-      if (left >= 0 && top >= 0 && left + tileWidth <= width && top + tileHeight <= height) {
-        tiles.push({ left, top, width: tileWidth, height: tileHeight });
-      }
-    }
+    for (const col of columns) tiles.push({ left: col.left, top, width: col.width, height: tileHeight });
   }
 
   return tiles;
