@@ -7,7 +7,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "test": "node --test src/**/*.spec.ts"
+    "test": "node --test 'src/**/*.spec.ts'"
   },
   "devDependencies": {
     "@wooordle/dict": "workspace:*"
